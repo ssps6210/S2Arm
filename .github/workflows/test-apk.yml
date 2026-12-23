@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# 只在 ssps6210 的 fork 里用：编一个能和正式版并存的安卓测试包（包名 org.s2arm.android.w2，debug 签名），不进上游。
+#   步骤照 android/docker/prepare.sh 与 android/tools/engine_template.py；不带「在手机上出包」环境。
+name: test-apk
+on:
+  push:
+    branches: [test/android-apk]
+permissions:
+  contents: read
+concurrency:
+  group: test-apk
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 测试版名字与版本字
+        run: |
+          set -euo pipefail
+          sed -i 's|<string name="app_name"\(.*\)>S2Arm Android</string>|<string name="app_name"\1>S2Arm TEST</string>|' android/app/src/main/res/values/strings.xml
+          grep -q '>S2Arm TEST<' android/app/src/main/res/values/strings.xml
+          mkdir -p build
+          sha=$(git rev-parse --short=9 HEAD)
+          printf 'displayVersion=v0.8.5-test+%s\ncommit=%s\nversionName=0.8.5-test+%s\nversionCode=8005\n' "$sha" "$sha" "$sha" > build/s2a-version.properties
+          cat build/s2a-version.properties
+      - name: 构建镜像
+        run: docker build -t s2arm-android-build:1 android/docker
+      - name: 编译
+        run: |
+          set -euo pipefail
+          . android/tools/versions.sh
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$PWD,target=/src" \
+            --mount "type=volume,source=s2arm-cache,target=/cache" \
+            --env HOME=/cache/home --env S2A_BUILD_CACHE=/cache --env GRADLE_USER_HOME=/cache/gradle \
+            --env ANDROID_USER_HOME=/cache/android-user \
+            --env "S2A_ANDROID_BUILD_TOOLS=$S2A_ANDROID_BUILD_TOOLS" \
+            --env S2ARM_ANDROID_CS_SERVICES=static --env S2ARM_ANDROID_GAME_DIR= \
+            --env S2ARM_ANDROID_VK_ENGINE=1 --env S2ARM_ANDROID_VK_BACKEND=nvk \
+            --workdir /src/android --entrypoint bash s2arm-android-build:1 -c '
+              set -euo pipefail
+              mkdir -p "$HOME" "$GRADLE_USER_HOME" "$ANDROID_USER_HOME"
+              if grep -q "^--prepare-sources)" codecs/build.sh; then bash codecs/build.sh --prepare-sources; fi
+              bash cs/build.sh --direct-identity
+              bash cs/build.sh
+              bash openssl/build.sh
+              gradle --no-daemon --project-cache-dir /src/build/android-gradle-project \
+                -Ps2arm.nativeMode=game -Ps2arm.testAppIdSuffix=.w2 :app:assembleDebug
+              python3 verify-apk.py app/build/outputs/apk/debug/app-debug.apk
+              "$ANDROID_HOME/build-tools/$S2A_ANDROID_BUILD_TOOLS/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+              "$ANDROID_HOME/build-tools/$S2A_ANDROID_BUILD_TOOLS/aapt2" dump badging app/build/outputs/apk/debug/app-debug.apk | grep "^package: name=.org.s2arm.android.w2. "
+            '
+      - name: 收产物
+        run: |
+          mkdir out
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/S2Arm-TEST.apk
+          (cd out && sha256sum S2Arm-TEST.apk | tee SHA256.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: S2Arm-TEST-apk
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
