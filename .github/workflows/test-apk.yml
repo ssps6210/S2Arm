@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # 只在 ssps6210 的 fork 里用：编一个能和正式版并存的安卓测试包（包名 org.s2arm.android.w2，debug 签名），不进上游。
-#   步骤照 android/docker/prepare.sh 与 android/tools/engine_template.py；不带「在手机上出包」环境。
+#   步骤照 android/docker/prepare.sh 与 android/tools/engine_template.py；「在手机上出包」用官方 v0.8.5 的环境包（戳记取自官方 APK，App 下载后照样核 sha256）。
 name: test-apk
 on:
   push:
@@ -25,8 +25,17 @@ jobs:
           grep -q '>S2Arm TEST<' android/app/src/main/res/values/strings.xml
           mkdir -p build
           sha=$(git rev-parse --short=9 HEAD)
-          printf 'displayVersion=v0.8.5-test+%s\ncommit=%s\nversionName=0.8.5-test+%s\nversionCode=8005\n' "$sha" "$sha" "$sha" > build/s2a-version.properties
+          printf 'displayVersion=v0.8.5-test+%s\ncommit=%s\nversionName=0.8.5\nversionCode=8005\n' "$sha" "$sha" > build/s2a-version.properties
           cat build/s2a-version.properties
+      - name: 官方 v0.8.5 的手机出包环境戳记
+        run: |
+          set -euo pipefail
+          mkdir -p build/payload
+          curl -fsSL --retry 3 -o /tmp/official.apk https://github.com/jhaizhou-ops/S2Arm/releases/download/v0.8.5/S2Arm-Android.apk
+          echo '09be8b429439d4c73ca0e95fc38b8ff4f97f7455c805bfded14fd53aae80a162  /tmp/official.apk' | sha256sum -c -
+          for f in payload-stamp manifest.json; do unzip -p /tmp/official.apk "assets/payload/$f" > "build/payload/$f"; done
+          cat build/payload/payload-stamp build/payload/manifest.json
+          [ "$(tr -d '[:space:]' < build/payload/payload-stamp)" = 54244d9405b5455eea2669d2062242fbdd48b721692cdb253f6ccc849a438a30 ]
       - name: 构建镜像
         run: docker build -t s2arm-android-build:1 android/docker
       - name: 编译
@@ -50,7 +59,7 @@ jobs:
               bash cs/build.sh
               bash openssl/build.sh
               gradle --no-daemon --project-cache-dir /src/build/android-gradle-project \
-                -Ps2arm.nativeMode=game -Ps2arm.testAppIdSuffix=.w2 :app:assembleDebug
+                -Ps2arm.nativeMode=game -Ps2arm.testAppIdSuffix=.w2 -Ps2arm.payloadDir=/src/build/payload :app:assembleDebug
               python3 verify-apk.py app/build/outputs/apk/debug/app-debug.apk
               "$ANDROID_HOME/build-tools/$S2A_ANDROID_BUILD_TOOLS/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
               "$ANDROID_HOME/build-tools/$S2A_ANDROID_BUILD_TOOLS/aapt2" dump badging app/build/outputs/apk/debug/app-debug.apk | grep "^package: name=.org.s2arm.android.w2. "
@@ -59,6 +68,7 @@ jobs:
         run: |
           mkdir out
           cp android/app/build/outputs/apk/debug/app-debug.apk out/S2Arm-TEST.apk
+          unzip -l out/S2Arm-TEST.apk | grep assets/payload/payload-stamp
           (cd out && sha256sum S2Arm-TEST.apk | tee SHA256.txt)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
