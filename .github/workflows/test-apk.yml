@@ -44,6 +44,7 @@ jobs:
             --workdir /src/android --entrypoint bash s2arm-android-build:1 -c '
               set -euo pipefail
               mkdir -p "$HOME" "$GRADLE_USER_HOME" "$ANDROID_USER_HOME"
+              python3 ../runtime/rewriter/prepare_deps.py ../build/rewriter-deps
               if grep -q "^--prepare-sources)" codecs/build.sh; then bash codecs/build.sh --prepare-sources; fi
               bash cs/build.sh --direct-identity
               bash cs/build.sh
