@@ -4,11 +4,11 @@
 name: test-apk
 on:
   push:
-    branches: [test/android-apk]
+    branches: [test/symbolize]
 permissions:
   contents: read
 concurrency:
-  group: test-apk
+  group: test-symbolize
   cancel-in-progress: true
 jobs:
   apk:
@@ -60,6 +60,10 @@ jobs:
               bash openssl/build.sh
               gradle --no-daemon --project-cache-dir /src/build/android-gradle-project \
                 -Ps2arm.nativeMode=game -Ps2arm.testAppIdSuffix=.w2 -Ps2arm.payloadDir=/src/build/payload :app:assembleDebug
+              so=$(find app -name libs2arm_android.so -size +150M | head -1); [ -n "$so" ] || so=$(find app -name libs2arm_android.so -printf "%s %p\\n" | sort -rn | head -1 | cut -d" " -f2)
+              ls -l "$so"; mkdir -p ../build/sym
+              bin=$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin
+              for a in 0x17eb078 0x17ea66c 0x1882a8c 0x1881e18 0x186dd28 0x191b868 0x19f1b10; do echo "SYM $a"; "$bin/llvm-symbolizer" --obj="$so" -f -i -C "$a"; done | tee ../build/sym/crash.txt
               python3 verify-apk.py app/build/outputs/apk/debug/app-debug.apk
               "$ANDROID_HOME/build-tools/$S2A_ANDROID_BUILD_TOOLS/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
               "$ANDROID_HOME/build-tools/$S2A_ANDROID_BUILD_TOOLS/aapt2" dump badging app/build/outputs/apk/debug/app-debug.apk | grep "^package: name=.org.s2arm.android.w2. "
